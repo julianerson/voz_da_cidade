@@ -1,33 +1,72 @@
 <!DOCTYPE html>
-    <html lang="pt-br">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <link rel="stylesheet" href="src/styles/style_reclama.css">
-        <title>reclamações aqui</title>
-    </head>
-    <body>
-        <h1>Reclamações Aqui</h1>
-        <p>Bem-vindo ao nosso site de reclamações!</p>
-        <!-- Adicionamos um ID no formulário para controlar o envio -->
-        <form id="meuFormulario">
-            <label for="nome">nome:</label>
-            <input type="text" id="nome" name="nome" required><br><br>
-            
-            <label for="email">Email:</label>
-            <!-- Corrigido o ID duplicado aqui -->
-            <input type="email" id="email" name="email" required><br><br>
-            
-            <label for="reclamacao">Sua Reclamação:</label>
-            <input type="text" id="reclamacao" name="reclamacao" required><br><br>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Envie a sua reclamação e ajude a melhorar a cidade.">
+    <title>Reclamações Aqui</title>
+    <link rel="stylesheet" href="src/styles/base.css">
+    <link rel="stylesheet" href="src/styles/style_reclama.css">
+</head>
+<body class="pagina-reclama">
+    <a class="pular-para-conteudo" href="#conteudo">Pular para o conteúdo</a>
 
-            <label for="imagem">Escolha uma imagem:</label>
-            <input type="file" id="imagem" name="imagem" accept="image/*"><br><br>
-            <!-- Removemos o onclick daqui -->
-            <button type="submit">Enviar</button>
-        </form>
-        
-        <!-- ADICIONADO O type="module" AQUI -->
-        <script type="module" src="src/scripts/app_reclame.js"></script>
-    </body>
+    <header class="topo">
+        <a class="marca" href="/">
+            <span class="marca-icone" aria-hidden="true"></span>
+            Reclamações Aqui
+        </a>
+        <a class="btn btn-secundario" href="/">Ver o mapa</a>
+    </header>
+
+    <main id="conteudo" class="pagina">
+        <div class="titulo-area">
+            <h1>Reclamações Aqui</h1>
+            <p>Bem-vindo ao nosso site de reclamações! Conte qual é o problema e ajude a melhorar a cidade.</p>
+        </div>
+
+        <section class="cartao" aria-labelledby="titulo-formulario">
+            <h2 id="titulo-formulario">Registre a sua reclamação</h2>
+
+            <!-- O id do formulário é usado pelo JavaScript para controlar o envio -->
+            <form id="meuFormulario">
+                <div class="campo">
+                    <label for="nome">Nome</label>
+                    <input type="text" id="nome" name="nome" autocomplete="name" placeholder="Digite o seu nome" required>
+                </div>
+
+                <div class="campo">
+                    <label for="email">E-mail</label>
+                    <input type="email" id="email" name="email" autocomplete="email" placeholder="exemplo@email.com" required>
+                </div>
+
+                <div class="campo">
+                    <label for="reclamacao">Sua reclamação</label>
+                    <textarea id="reclamacao" name="reclamacao" rows="6" placeholder="Conte o que está acontecendo, onde fica o problema (rua, número e bairro) e desde quando." required></textarea>
+                </div>
+
+                <div class="acoes">
+                    <button type="submit" class="btn btn-primario btn-enviar">Enviar reclamação</button>
+                    <a class="btn btn-secundario" href="/">Voltar ao mapa</a>
+                </div>
+
+                <p class="nota">Todos os campos são obrigatórios.</p>
+            </form>
+        </section>
+
+        <aside class="cartao dicas" aria-labelledby="titulo-dicas">
+            <h2 id="titulo-dicas">Dicas para uma boa reclamação</h2>
+            <ul>
+                <li>Informe onde fica o problema: rua, número e bairro.</li>
+                <li>Explique o que está acontecendo e desde quando.</li>
+                <li>Seja claro e objetivo, e use um tom respeitoso.</li>
+                <li>Confira se o e-mail está correto antes de enviar.</li>
+            </ul>
+        </aside>
+    </main>
+
+    <footer class="rodape">Projeto acadêmico.</footer>
+
+    <script type="module" src="src/scripts/app_reclame.js"></script>
+</body>
 </html>

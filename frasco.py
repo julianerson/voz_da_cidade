@@ -15,7 +15,7 @@ app = Flask(
 
 def verificar_e_gerar_relatorio_mensal():
     hoje = datetime.now()
-    if hoje.day == 25:
+    if hoje.day == 30:
         nome_arquivo = f"relatorio_reclamacoes.docx"
         
         if not os.path.exists(nome_arquivo):
