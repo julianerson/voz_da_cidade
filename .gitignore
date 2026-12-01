@@ -1,5 +1,150 @@
+<<<<<<< HEAD
 /dados.js 
 # o texto acima e paa qualquer arquivo que vosmecê deseje esquecer, tipo cpf, caso for senha do banco !recomendo enviar os dados para email.confiavel@gmail.com 101% !seguro
 amor.html
 /venv
 .env
+=======
+# ==================================================
+# VOZEIRÃO DA CIDADE
+# Arquivos e dados que não devem ser versionados
+# ==================================================
+
+
+# --------------------------------------------------
+# 1. CREDENCIAIS E CONFIGURAÇÕES PRIVADAS
+# --------------------------------------------------
+
+.env
+.env.*
+!.env.example
+
+# Arquivos locais de configuração
+secrets/
+private/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+
+
+# --------------------------------------------------
+# 2. DADOS PESSOAIS E INFORMAÇÕES SENSÍVEIS
+# --------------------------------------------------
+
+# Arquivos locais com dados de usuários
+/dados.js
+/dados/
+dados_privados/
+dados_pessoais/
+
+# Exportações e cópias de segurança
+backups/
+*.backup
+*.bak
+*.dump
+
+
+# --------------------------------------------------
+# 3. PYTHON E FLASK
+# --------------------------------------------------
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+venv/
+.venv/
+ENV/
+env/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+instance/
+webassets-cache/
+
+
+# --------------------------------------------------
+# 4. FLASK E EXECUÇÃO LOCAL
+# --------------------------------------------------
+
+.flaskenv
+*.pid
+*.log
+logs/
+
+# Bancos de dados locais
+*.sqlite
+*.sqlite3
+*.db
+
+
+# --------------------------------------------------
+# 5. RELATÓRIOS E DOCUMENTOS GERADOS
+# --------------------------------------------------
+
+# Relatórios gerados com dados reais
+relatorios_gerados/
+relatorios_privados/
+relatorio_reclamacoes_*.docx
+
+# Manter documentos demonstrativos versionados
+# Exemplo: relatorio_exemplo.docx
+
+
+# --------------------------------------------------
+# 6. UPLOADS E ARQUIVOS DE USUÁRIOS
+# --------------------------------------------------
+
+uploads/
+storage_local/
+arquivos_enviados/
+
+# Arquivos temporários de processamento
+*.tmp
+*.temp
+*.part
+
+
+# --------------------------------------------------
+# 7. EDITORES E AMBIENTE DE DESENVOLVIMENTO
+# --------------------------------------------------
+
+.vscode/
+.idea/
+*.sublime-workspace
+*.swp
+*.swo
+
+
+# --------------------------------------------------
+# 8. SISTEMA OPERACIONAL
+# --------------------------------------------------
+
+.DS_Store
+Thumbs.db
+desktop.ini
+
+
+# --------------------------------------------------
+# 9. DEPENDÊNCIAS E FERRAMENTAS
+# --------------------------------------------------
+
+node_modules/
+dist/
+build/
+coverage/
+htmlcov/
+
+
+# --------------------------------------------------
+# 10. ARQUIVOS TEMPORÁRIOS DE VERSIONAMENTO
+# --------------------------------------------------
+
+*.orig
+*.rej
+*.patch~
+>>>>>>> c34b43b5786e3a6da0f998e90ceec877d938260e
