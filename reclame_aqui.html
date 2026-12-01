@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Envie a sua reclamação e ajude a melhorar a cidade.">
+    <meta name="description" content="Envie sua reclamação e ajude a melhorar a cidade.">
     <title>Reclamações Aqui</title>
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/style_reclama.css">
@@ -28,29 +28,81 @@
         <section class="cartao" aria-labelledby="titulo-formulario">
             <h2 id="titulo-formulario">Registre a sua reclamação</h2>
 
-            <!-- O id do formulário é usado pelo JavaScript para controlar o envio -->
             <form id="meuFormulario">
                 <div class="campo">
                     <label for="nome">Nome</label>
-                    <input type="text" id="nome" name="nome" autocomplete="name" placeholder="Digite o seu nome" required>
+                    <input
+                        type="text"
+                        id="nome"
+                        name="nome"
+                        autocomplete="name"
+                        placeholder="Digite o seu nome"
+                        required
+                    >
                 </div>
 
                 <div class="campo">
                     <label for="email">E-mail</label>
-                    <input type="email" id="email" name="email" autocomplete="email" placeholder="exemplo@email.com" required>
+                    <input
+                        type="email"
+                        id="email"
+                        name="email"
+                        autocomplete="email"
+                        placeholder="exemplo@email.com"
+                        required
+                    >
                 </div>
 
                 <div class="campo">
-                    <label for="reclamacao">Sua reclamação</label>
-                    <textarea id="reclamacao" name="reclamacao" rows="6" placeholder="Conte o que está acontecendo, onde fica o problema (rua, número e bairro) e desde quando." required></textarea>
+                    <label for="categoria_id">Categoria da ocorrência</label>
+                    <select id="categoria_id" name="categoria_id" required>
+                        <option value="">Selecione uma categoria</option>
+                        <option value="1">Incêndio</option>
+                        <option value="2">Enchente ou alagamento</option>
+                        <option value="3">Deslizamento</option>
+                        <option value="4">Acidente</option>
+                        <option value="5">Risco estrutural</option>
+                        <option value="6">Pessoa em perigo</option>
+                        <option value="7">Outro</option>
+                    </select>
+                </div>
+
+                
+<div class="campo">
+    <label for="nivel_urgencia">Nível de urgência</label>
+
+    <select id="nivel_urgencia" name="nivel_urgencia" required>
+        <option value="">Selecione a urgência</option>
+        <option value="1">1 - Muito baixa</option>
+        <option value="2">2 - Baixa</option>
+        <option value="3">3 - Moderada</option>
+        <option value="4">4 - Alta</option>
+        <option value="5">5 - Crítica</option>
+    </select>
+</div>
+
+
+                <div class="campo">
+                    <label for="reclamacao">Descrição da ocorrência</label>
+                    <textarea
+                        id="reclamacao"
+                        name="reclamacao"
+                        rows="6"
+                        placeholder="Conte o que está acontecendo, onde fica o problema (rua, número e bairro) e desde quando."
+                        required
+                    ></textarea>
                 </div>
 
                 <div class="acoes">
-                    <button type="submit" class="btn btn-primario btn-enviar">Enviar reclamação</button>
+                    <button type="submit" class="btn btn-primario btn-enviar">
+                        Enviar reclamação
+                    </button>
                     <a class="btn btn-secundario" href="/">Voltar ao mapa</a>
                 </div>
 
-                <p class="nota">Todos os campos são obrigatórios.</p>
+                <p id="mensagemFormulario" role="status" aria-live="polite"></p>
+
+                <p class="nota">Todos os campos são obrigatórios. A localização do dispositivo também será solicitada.</p>
             </form>
         </section>
 
