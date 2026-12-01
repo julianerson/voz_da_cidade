@@ -1,1 +1,0 @@
-{"latitude": -19.8708234, "longitude": -43.9168391, "nome": "arai ", "email": "nilson.m.b.abreu@gmail.com", "reclamacao": "tonemai", "imagem": "C:\\fakepath\\death.jpg", "data_hora": "30/11/2026 19:20:06"}
