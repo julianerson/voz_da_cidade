@@ -1,0 +1,49 @@
+# Segredos e configuracoes locais
+.env
+.env.*
+!.env.example
+secrets/
+private/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python / Flask
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+ENV/
+instance/
+.flaskenv
+*.pid
+*.log
+logs/
+
+# Dados locais, uploads e relatorios
+storage/
+uploads/
+backups/
+*.backup
+*.bak
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+relatorio_reclamacoes_*.docx
+
+# Ferramentas e sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+node_modules/
+dist/
+build/
+coverage/
+htmlcov/
+*.orig
+*.rej
