@@ -1,0 +1,79 @@
+/* ==========================================================
+   style_mapa.css
+   Estilos da página do mapa (index.html).
+   Usa as cores e os botões do base.css.
+   ========================================================== */
+
+/* A página vira uma coluna: o topo em cima e o mapa ocupando o resto da tela.
+   O "100dvh" evita que a barra do navegador do celular esconda parte do mapa. */
+.pagina-mapa {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.pagina-mapa main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* O mapa preenche toda a área disponível. O Leaflet precisa que esta caixa tenha altura. */
+#mapa {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* Botão "Fazer uma reclamação" no topo */
+.meu-botao {
+  white-space: nowrap;
+}
+
+/* Telas pequenas (celulares): topo mais compacto */
+@media (max-width: 520px) {
+  .marca {
+    font-size: 1rem;
+  }
+
+  .meu-botao {
+    padding: 0.55rem 0.9rem;
+    font-size: 0.95rem;
+  }
+}
+
+/* Topo: menu do usuário ao lado do botão */
+.nav-usuario {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.nav-usuario-nome {
+  max-width: 14ch;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fotos dentro do popup do marcador */
+.popup-fotos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+
+.popup-foto {
+  display: block;
+  width: 88px;
+  height: 66px;
+  object-fit: cover;
+  border-radius: 6px;
+}

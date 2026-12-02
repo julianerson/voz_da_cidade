@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Crie sua conta para registrar reclamações.">
+    <title>Criar conta | Reclamações Aqui</title>
+    <link rel="stylesheet" href="src/styles/base.css">
+    <link rel="stylesheet" href="src/styles/style_reclama.css">
+</head>
+<body class="pagina-reclama">
+    <a class="pular-para-conteudo" href="#conteudo">Pular para o conteúdo</a>
+
+    <header class="topo">
+        <a class="marca" href="/">
+            <span class="marca-icone" aria-hidden="true"></span>
+            Reclamações Aqui
+        </a>
+        <nav id="navUsuario" class="nav-usuario" aria-label="Conta"></nav>
+    </header>
+
+    <main id="conteudo" class="pagina">
+        <div class="titulo-area">
+            <h1>Criar conta</h1>
+            <p>Crie sua conta com nome, e-mail e senha. A confirmação será enviada para seu e-mail.</p>
+        </div>
+
+        <section class="cartao" aria-labelledby="titulo-formulario">
+            <h2 id="titulo-formulario">Seus dados</h2>
+
+            <form id="formCadastro" novalidate>
+                <div class="campo">
+                    <label for="nome">Nome completo</label>
+                    <input type="text" id="nome" name="nome" autocomplete="name"
+                           placeholder="Seu nome completo" maxlength="120" required>
+                </div>
+
+                <div class="campo">
+                    <label for="email">E-mail</label>
+                    <input type="email" id="email" name="email" autocomplete="email"
+                           placeholder="exemplo@email.com" maxlength="254" required>
+                </div>
+
+                <div class="campo">
+                    <label for="senha">Senha (mínimo 8 caracteres)</label>
+                    <input type="password" id="senha" name="senha"
+                           autocomplete="new-password" minlength="8" maxlength="72" required>
+                </div>
+
+                <div class="campo">
+                    <label for="senha2">Repita a senha</label>
+                    <input type="password" id="senha2" name="senha2"
+                           autocomplete="new-password" minlength="8" maxlength="72" required>
+                </div>
+
+                <div class="acoes">
+                    <button type="submit" class="btn btn-primario btn-enviar">Criar conta</button>
+                    <a class="btn btn-secundario" href="/login.html">Já tenho conta</a>
+                </div>
+
+                <p id="mensagemFormulario" role="status" aria-live="polite"></p>
+            </form>
+        </section>
+
+    </main>
+
+    <footer class="rodape">Projeto acadêmico.</footer>
+
+    <script type="module" src="src/scripts/app_sessao.js"></script>
+    <script type="module" src="src/scripts/app_auth.js"></script>
+</body>
+</html>
