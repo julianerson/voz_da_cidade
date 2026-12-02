@@ -142,3 +142,150 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================
+   8. Contas, imagens e mensagens (novo)
+   ========================================================== */
+
+/* Menu do topo (Entrar / Cadastrar / Sair) */
+.nav-usuario {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.nav-usuario-nome {
+  max-width: 14ch;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* <select> com a mesma aparência dos outros campos */
+.campo select {
+  width: 100%;
+  padding: 0.8rem 1rem;
+  font: inherit;
+  color: inherit;
+  background: #ffffff;
+  border: 2px solid var(--cor-borda);
+  border-radius: var(--raio);
+}
+
+.campo select:focus {
+  border-color: var(--cor-primaria);
+  box-shadow: 0 0 0 4px rgba(15, 92, 120, 0.18);
+}
+
+.campo input[type="file"] {
+  padding: 0.6rem;
+  background: var(--cor-fundo);
+  border-style: dashed;
+}
+
+.campo input[type="date"] {
+  min-height: 3rem;
+}
+
+/* Caixa de seleção com texto ao lado */
+.campo-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.campo-check input {
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0.25rem;
+}
+
+.campo-check label {
+  margin: 0;
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
+/* <fieldset> sem a moldura padrão (usado só para desativar tudo de uma vez) */
+.sem-borda {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sem-borda:disabled {
+  opacity: 0.55;
+}
+
+/* Prévia das imagens */
+.previas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.previa {
+  margin: 0;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+}
+
+.previa img {
+  display: block;
+  width: 100%;
+  height: 100px;
+  object-fit: cover;
+}
+
+.previa-remover {
+  width: 100%;
+  padding: 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--cor-erro);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--cor-borda);
+}
+
+/* Aviso "entre na sua conta" */
+.aviso-login {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  background: var(--cor-primaria-clara);
+  border-radius: var(--raio);
+}
+
+.aviso-login p {
+  flex: 1 1 100%;
+  margin: 0;
+  font-weight: 700;
+}
+
+.aviso-login[hidden] {
+  display: none;
+}
+
+/* Mensagem de status do formulário (antes não tinha estilo) */
+#mensagemFormulario {
+  min-height: 1.5em;
+  margin: 1rem 0 0;
+  font-weight: 700;
+}
+
+#mensagemFormulario[data-tipo="erro"] { color: var(--cor-erro); }
+#mensagemFormulario[data-tipo="aviso"] { color: var(--cor-texto-suave); }
+#mensagemFormulario[data-tipo="sucesso"] { color: #1b6e3c; }

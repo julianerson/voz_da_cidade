@@ -13,11 +13,14 @@
   <a class="pular-para-conteudo" href="#conteudo">Pular para o mapa</a>
 
   <header class="topo">
-    <a class="marca" href="index.html">
+    <a class="marca" href="/">
       <span class="marca-icone" aria-hidden="true"></span>
       Reclamações Aqui
     </a>
-    <a href="reclame_aqui.html" class="btn btn-primario meu-botao">Fazer uma reclamação</a>
+    <nav class="nav-usuario" aria-label="Navegação">
+      <span id="navUsuario" class="nav-usuario"></span>
+      <a href="reclame_aqui.html" class="btn btn-primario meu-botao">Fazer uma reclamação</a>
+    </nav>
   </header>
 
   <main id="conteudo">
@@ -54,5 +57,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="src/scripts/app.js"></script>
+  <script type="module" src="src/scripts/app_sessao.js"></script>
 </body>
 </html>

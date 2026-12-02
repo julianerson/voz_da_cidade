@@ -105,6 +105,17 @@ function criarMarcadorOcorrencia(ponto) {
     NOMES_URGENCIA[urgencia] || "Não informada"
   );
 
+  // Fotos da ocorrência (URLs vindas do servidor; mesmo assim escapamos
+  // e só aceitamos http/https).
+  const fotos = (Array.isArray(ponto.imagens) ? ponto.imagens : [])
+    .filter((url) => /^https?:\/\//i.test(String(url)))
+    .map((url) => {
+      const segura = escaparHTML(url);
+      return `<a href="${segura}" target="_blank" rel="noopener noreferrer">` +
+             `<img class="popup-foto" src="${segura}" alt="Foto da ocorrência" loading="lazy"></a>`;
+    })
+    .join("");
+
   return L.circleMarker(
     [ponto.latitude, ponto.longitude],
     {
@@ -119,6 +130,8 @@ function criarMarcadorOcorrencia(ponto) {
       <strong>${categoria}</strong>
 
       <p>${descricao}</p>
+
+      ${fotos ? `<div class="popup-fotos">${fotos}</div>` : ""}
 
       <hr>
 
