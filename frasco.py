@@ -1,13 +1,25 @@
 import math
 import os
+import threading
 import uuid
-from datetime import datetime, timedelta
+from calendar import monthrange
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
 from docx import Document
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, session
+from flask import (
+    Flask,
+    jsonify,
+    render_template,
+    request,
+    send_file,
+    session,
+)
 from flask_session import Session
 from supabase import create_client
 
@@ -45,9 +57,17 @@ EM_PRODUCAO = os.getenv(
 ).lower() == "producao"
 
 BUCKET_IMAGENS = "ocorrencias-imagens"
+FUSO_HORARIO = ZoneInfo("America/Sao_Paulo")
 
-PASTA_SESSOES = BASE_DIR / "storage" / "flask_sessions"
+PASTA_STORAGE = BASE_DIR / "storage"
+PASTA_SESSOES = PASTA_STORAGE / "flask_sessions"
+PASTA_RELATORIOS = PASTA_STORAGE / "relatorios"
+
 PASTA_SESSOES.mkdir(parents=True, exist_ok=True)
+PASTA_RELATORIOS.mkdir(parents=True, exist_ok=True)
+
+# Evita que o agendador e o botão manual gerem o mesmo arquivo ao mesmo tempo.
+TRAVA_RELATORIOS = threading.Lock()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError(
@@ -99,7 +119,6 @@ app = Flask(
 app.config.update(
     SECRET_KEY=SECRET_KEY,
 
-    # Sessões armazenadas no servidor, não dentro do cookie do navegador.
     SESSION_TYPE="filesystem",
     SESSION_FILE_DIR=str(PASTA_SESSOES),
     SESSION_PERMANENT=True,
@@ -137,28 +156,84 @@ def corpo_grande_demais(_erro):
 
 
 # ==================================================
-# 3. RELATÓRIO MENSAL
+# 3. RELATÓRIOS MENSAIS
 # ==================================================
 
-def verificar_e_gerar_relatorio_mensal():
-    hoje = datetime.now()
+def mes_anterior(agora=None):
+    """Retorna ano e mês do último mês-calendário completo."""
+    agora = agora or datetime.now(FUSO_HORARIO)
 
-    # Mantém a programação atual: execução no dia 30.
-    if hoje.day != 30:
-        return
-
-    pasta_relatorios = BASE_DIR / "storage" / "relatorios"
-    pasta_relatorios.mkdir(parents=True, exist_ok=True)
-
-    nome_arquivo = (
-        pasta_relatorios
-        / f"relatorio_ocorrencias_{hoje.strftime('%m_%Y')}.docx"
+    primeiro_dia = agora.replace(
+        day=1,
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0
     )
 
-    if nome_arquivo.exists():
-        return
+    ultimo_dia_mes_anterior = primeiro_dia - timedelta(days=1)
 
-    try:
+    return (
+        ultimo_dia_mes_anterior.year,
+        ultimo_dia_mes_anterior.month
+    )
+
+
+def caminho_relatorio(ano, mes):
+    """Monta o caminho privado do relatório de um mês."""
+    return (
+        PASTA_RELATORIOS
+        / str(ano)
+        / f"relatorio_ocorrencias_{mes:02d}_{ano}.docx"
+    )
+
+
+def limites_do_mes_em_utc(ano, mes):
+    """Converte o início e o fim do mês de São Paulo para UTC."""
+    inicio_local = datetime(
+        ano,
+        mes,
+        1,
+        tzinfo=FUSO_HORARIO
+    )
+
+    if mes == 12:
+        fim_local = datetime(
+            ano + 1,
+            1,
+            1,
+            tzinfo=FUSO_HORARIO
+        )
+    else:
+        fim_local = datetime(
+            ano,
+            mes + 1,
+            1,
+            tzinfo=FUSO_HORARIO
+        )
+
+    return (
+        inicio_local.astimezone(timezone.utc).isoformat(),
+        fim_local.astimezone(timezone.utc).isoformat(),
+    )
+
+
+def buscar_ocorrencias_do_mes(ano, mes, fim_utc=None):
+    """
+    Consulta somente a visualização pública.
+
+    Se fim_utc for informado, considera somente ocorrências
+    registradas antes daquele instante.
+    """
+    inicio_utc, fim_mes_utc = limites_do_mes_em_utc(ano, mes)
+
+    limite_consulta = fim_utc or fim_mes_utc
+
+    ocorrencias = []
+    inicio_pagina = 0
+    tamanho_pagina = 500
+
+    while True:
         resposta = (
             supabase.table("ocorrencias_mapa")
             .select(
@@ -166,82 +241,276 @@ def verificar_e_gerar_relatorio_mensal():
                 "precisao_metros, nivel_urgencia, status, "
                 "created_at, categoria"
             )
-            .order("created_at", desc=True)
+            .gte("created_at", inicio_utc)
+            .lt("created_at", limite_consulta)
+            .order("created_at", desc=False)
+            .range(
+                inicio_pagina,
+                inicio_pagina + tamanho_pagina - 1
+            )
             .execute()
         )
 
-        ocorrencias = resposta.data or []
+        pagina = resposta.data or []
+        ocorrencias.extend(pagina)
+
+        if len(pagina) < tamanho_pagina:
+            break
+
+        inicio_pagina += tamanho_pagina
+
+    return ocorrencias
+
+
+def gerar_relatorio_mensal(
+    ano,
+    mes,
+    ate_agora=False,
+    substituir=False
+):
+    """
+    Gera um DOCX para o mês indicado.
+
+    ate_agora=True:
+        Gera um relatório parcial até o momento da execução.
+
+    substituir=True:
+        Permite atualizar um relatório que já existe.
+        Utilizado pela geração manual do administrador.
+    """
+    if not isinstance(ano, int) or not 2000 <= ano <= 2100:
+        raise ValueError("Ano inválido para geração do relatório.")
+
+    if not isinstance(mes, int) or not 1 <= mes <= 12:
+        raise ValueError("Mês inválido para geração do relatório.")
+
+    destino = caminho_relatorio(ano, mes)
+
+    with TRAVA_RELATORIOS:
+        arquivo_existia = destino.exists()
+
+        if arquivo_existia and not substituir:
+            return {
+                "caminho": destino,
+                "ja_existia": True,
+                "ano": ano,
+                "mes": mes,
+            }
+
+        agora = datetime.now(FUSO_HORARIO)
+
+        fim_utc = None
+
+        if ate_agora:
+            fim_utc = agora.astimezone(
+                timezone.utc
+            ).isoformat()
+
+        destino.parent.mkdir(parents=True, exist_ok=True)
+
+        ocorrencias = buscar_ocorrencias_do_mes(
+            ano,
+            mes,
+            fim_utc=fim_utc
+        )
 
         documento = Document()
 
+        ultimo_dia = monthrange(ano, mes)[1]
+
         documento.add_heading(
-            f"Relatório de Ocorrências - {hoje.strftime('%m/%Y')}",
+            f"Relatório mensal de ocorrências públicas — {mes:02d}/{ano}",
             level=1
         )
 
+        if ate_agora:
+            documento.add_paragraph(
+                f"Período: 01/{mes:02d}/{ano} até "
+                f"{agora.strftime('%d/%m/%Y às %H:%M:%S')}."
+            )
+
+            documento.add_paragraph(
+                "Relatório parcial do mês atual. "
+                "Novas ocorrências poderão ser incluídas "
+                "em uma próxima geração."
+            )
+        else:
+            documento.add_paragraph(
+                f"Período: 01/{mes:02d}/{ano} a "
+                f"{ultimo_dia:02d}/{mes:02d}/{ano}."
+            )
+
         documento.add_paragraph(
-            f"Gerado em {hoje.strftime('%d/%m/%Y às %H:%M:%S')}."
+            "Gerado em "
+            f"{agora.strftime('%d/%m/%Y às %H:%M:%S')} "
+            "(horário de Brasília)."
         )
 
         documento.add_paragraph(
-            "Este relatório contém somente informações disponíveis "
-            "na visualização pública do sistema."
+            "Este documento utiliza exclusivamente informações "
+            "disponíveis na visualização pública do sistema. "
+            "Dados pessoais de contato dos cidadãos não são incluídos."
         )
+
+        documento.add_heading("Resumo", level=2)
 
         documento.add_paragraph(
-            f"Total de ocorrências públicas: {len(ocorrencias)}"
+            f"Total de ocorrências públicas no período: {len(ocorrencias)}"
         )
 
-        for item in ocorrencias:
-            documento.add_heading(
-                f"Protocolo: {item.get('protocolo') or 'Não informado'}",
-                level=2
-            )
-
-            documento.add_paragraph(
-                f"Categoria: {item.get('categoria') or 'Não informada'}"
-            )
-
-            documento.add_paragraph(
-                f"Descrição: {item.get('descricao') or 'Não informada'}"
-            )
-
-            documento.add_paragraph(
-                f"Urgência: {item.get('nivel_urgencia') or 'Não informada'}"
-            )
-
-            documento.add_paragraph(
-                f"Status: {item.get('status') or 'Não informado'}"
-            )
-
-            documento.add_paragraph(
-                f"Localização: {item.get('latitude')}, "
-                f"{item.get('longitude')}"
-            )
-
-            documento.add_paragraph(
-                f"Precisão GPS: "
-                f"{item.get('precisao_metros') or 'Não informada'}"
-            )
-
-            documento.add_paragraph(
-                f"Data: {item.get('created_at') or 'Não informada'}"
-            )
+        documento.add_heading("Ocorrências", level=2)
 
         if not ocorrencias:
             documento.add_paragraph(
-                "Nenhuma ocorrência pública encontrada."
+                "Nenhuma ocorrência pública encontrada neste período."
             )
+        else:
+            for indice, item in enumerate(ocorrencias, start=1):
+                protocolo = item.get("protocolo") or "Não informado"
 
-        documento.save(nome_arquivo)
+                documento.add_heading(
+                    f"{indice}. Protocolo: {protocolo}",
+                    level=3
+                )
 
-        print(f"[INFO] Relatório gerado: {nome_arquivo}")
+                documento.add_paragraph(
+                    f"Categoria: {item.get('categoria') or 'Não informada'}"
+                )
+
+                documento.add_paragraph(
+                    f"Descrição: {item.get('descricao') or 'Não informada'}"
+                )
+
+                documento.add_paragraph(
+                    "Urgência: "
+                    f"{item.get('nivel_urgencia') or 'Não informada'}"
+                )
+
+                documento.add_paragraph(
+                    f"Status: {item.get('status') or 'Não informado'}"
+                )
+
+                documento.add_paragraph(
+                    "Localização: "
+                    f"{item.get('latitude')}, {item.get('longitude')}"
+                )
+
+                documento.add_paragraph(
+                    "Precisão GPS: "
+                    f"{item.get('precisao_metros') or 'Não informada'}"
+                )
+
+                documento.add_paragraph(
+                    "Data de registro: "
+                    f"{item.get('created_at') or 'Não informada'}"
+                )
+
+        temporario = destino.with_name(
+            f".{destino.stem}.temporario.docx"
+        )
+
+        try:
+            documento.save(temporario)
+            temporario.replace(destino)
+        finally:
+            if temporario.exists():
+                temporario.unlink()
+
+        acao = "atualizado" if arquivo_existia else "gerado"
+
+        print(
+            f"[INFO] Relatório mensal {acao}: {destino}"
+        )
+
+        return {
+            "caminho": destino,
+            "ja_existia": arquivo_existia,
+            "ano": ano,
+            "mes": mes,
+        }
+
+
+def verificar_relatorio_pendente():
+    """
+    Ao iniciar o Flask, gera o relatório do mês anterior
+    caso ainda não exista.
+    """
+    ano, mes = mes_anterior()
+
+    try:
+        resultado = gerar_relatorio_mensal(ano, mes)
+
+        if resultado["ja_existia"]:
+            print(
+                f"[INFO] Relatório de {mes:02d}/{ano} já existe. "
+                "Nenhuma duplicata foi criada."
+            )
+        else:
+            print(
+                f"[INFO] Relatório pendente de {mes:02d}/{ano} "
+                "gerado na inicialização."
+            )
 
     except Exception as erro:
         print(
-            f"[ERRO RELATÓRIO MENSAL] "
+            f"[ERRO RELATÓRIO PENDENTE] "
             f"{type(erro).__name__}: {erro}"
         )
+
+
+def gerar_relatorio_automatico():
+    """Executado pelo agendador às 00h do primeiro dia de cada mês."""
+    ano, mes = mes_anterior()
+
+    try:
+        resultado = gerar_relatorio_mensal(ano, mes)
+
+        if resultado["ja_existia"]:
+            print(
+                f"[INFO] Relatório automático {mes:02d}/{ano} "
+                "já existia."
+            )
+        else:
+            print(
+                f"[INFO] Relatório automático {mes:02d}/{ano} "
+                "gerado com sucesso."
+            )
+
+    except Exception as erro:
+        print(
+            f"[ERRO RELATÓRIO AUTOMÁTICO] "
+            f"{type(erro).__name__}: {erro}"
+        )
+
+
+def criar_agendador_relatorios():
+    """Cria o agendamento mensal no horário de Brasília."""
+    agendador = BackgroundScheduler(timezone=FUSO_HORARIO)
+
+    agendador.add_job(
+        gerar_relatorio_automatico,
+        trigger=CronTrigger(
+            day=1,
+            hour=0,
+            minute=0,
+            second=0,
+            timezone=FUSO_HORARIO
+        ),
+        id="relatorio_mensal_ocorrencias",
+        name="Relatório mensal de ocorrências",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
+    agendador.start()
+
+    print(
+        "[INFO] Agendador ativo: relatórios no dia 1º de cada mês, "
+        "às 00:00 (America/Sao_Paulo)."
+    )
+
+    return agendador
 
 
 # ==================================================
@@ -346,6 +615,58 @@ def usuario_atual():
 
     session.clear()
     return None
+
+
+def papel_do_usuario(usuario_id):
+    """
+    Consulta o papel no banco pelo cliente administrativo.
+    O papel nunca é aceito do navegador ou de dados enviados pelo usuário.
+    """
+    try:
+        resposta = (
+            supabase_admin.table("perfis")
+            .select("papel")
+            .eq("id", usuario_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not resposta.data:
+            return None
+
+        return resposta.data[0].get("papel")
+
+    except Exception as erro:
+        print(
+            f"[ERRO CONSULTA PAPEL] {type(erro).__name__}: {erro}"
+        )
+        return None
+
+
+def usuario_e_administrador(usuario):
+    if not usuario:
+        return False
+
+    return papel_do_usuario(usuario["id"]) == "admin"
+
+
+def exigir_administrador():
+    """Retorna (usuário, resposta_de_erro); a resposta é None se autorizado."""
+    usuario = usuario_atual()
+
+    if not usuario:
+        return None, erro_json(
+            "Entre em uma conta confirmada para continuar.",
+            401
+        )
+
+    if not usuario_e_administrador(usuario):
+        return None, erro_json(
+            "Acesso permitido somente para administradores.",
+            403
+        )
+
+    return usuario, None
 
 
 @app.route("/api/cadastro", methods=["POST"])
@@ -503,12 +824,12 @@ def quem_sou_eu():
         return erro_json("Você não está logado.", 401)
 
     nome = None
+    papel = None
 
     try:
         perfil = (
-            cliente_do_usuario(usuario["token"])
-            .table("perfis")
-            .select("nome")
+            supabase_admin.table("perfis")
+            .select("nome, papel")
             .eq("id", usuario["id"])
             .limit(1)
             .execute()
@@ -516,6 +837,7 @@ def quem_sou_eu():
 
         if perfil.data:
             nome = perfil.data[0].get("nome")
+            papel = perfil.data[0].get("papel")
 
     except Exception as erro:
         print(
@@ -526,12 +848,100 @@ def quem_sou_eu():
         "status": "sucesso",
         "nome": nome,
         "email": usuario["email"],
-        "verificado": True
+        "verificado": True,
+        "administrador": papel == "admin"
     }), 200
 
 
 # ==================================================
-# 6. VALIDAÇÃO DOS DADOS DA OCORRÊNCIA
+# 6. ROTAS DE RELATÓRIOS (SOMENTE ADMIN)
+# ==================================================
+
+@app.route("/api/relatorios/gerar", methods=["POST"])
+def api_gerar_relatorio():
+    _usuario, resposta_erro = exigir_administrador()
+
+    if resposta_erro:
+        return resposta_erro
+
+    # A geração manual utiliza sempre o mês atual.
+    agora = datetime.now(FUSO_HORARIO)
+    ano = agora.year
+    mes = agora.month
+
+    try:
+        resultado = gerar_relatorio_mensal(
+            ano,
+            mes,
+            ate_agora=True,
+            substituir=True
+        )
+
+        if resultado["ja_existia"]:
+            mensagem = (
+                f"Relatório de {mes:02d}/{ano} atualizado "
+                "com as ocorrências registradas até o momento."
+            )
+        else:
+            mensagem = (
+                f"Relatório de {mes:02d}/{ano} gerado "
+                "com sucesso."
+            )
+
+        return jsonify({
+            "status": "sucesso",
+            "mensagem": mensagem,
+            "ja_existia": resultado["ja_existia"],
+            "download_url": (
+                f"/api/relatorios/{ano}/{mes}/download"
+            )
+        }), 200
+
+    except Exception as erro:
+        print(
+            f"[ERRO GERAÇÃO MANUAL RELATÓRIO] "
+            f"{type(erro).__name__}: {erro}"
+        )
+
+        return erro_json(
+            "Não foi possível gerar o relatório. "
+            "Confira o terminal para ver o erro.",
+            500
+        )
+
+
+@app.route(
+    "/api/relatorios/<int:ano>/<int:mes>/download",
+    methods=["GET"]
+)
+def api_baixar_relatorio(ano, mes):
+    _usuario, resposta_erro = exigir_administrador()
+
+    if resposta_erro:
+        return resposta_erro
+
+    if not 2000 <= ano <= 2100 or not 1 <= mes <= 12:
+        return erro_json("Período de relatório inválido.", 400)
+
+    arquivo = caminho_relatorio(ano, mes)
+
+    if not arquivo.is_file():
+        return erro_json("Esse relatório ainda não foi gerado.", 404)
+
+    return send_file(
+        arquivo,
+        as_attachment=True,
+        download_name=f"relatorio_ocorrencias_{mes:02d}_{ano}.docx",
+        mimetype=(
+            "application/vnd.openxmlformats-officedocument."
+            "wordprocessingml.document"
+        ),
+        max_age=0,
+    )
+
+
+# ==================================================
+# 7. VALIDAÇÃO DOS DADOS DA OCORRÊNCIA
 # ==================================================
 
 def ler_dados_da_ocorrencia(form):
@@ -605,7 +1015,7 @@ def apagar_imagens_enviadas(caminhos):
 
 
 # ==================================================
-# 7. REGISTRO DE OCORRÊNCIA
+# 8. REGISTRO DE OCORRÊNCIA
 # ==================================================
 
 @app.route("/api/reclamacao", methods=["POST"])
@@ -647,7 +1057,6 @@ def receber_reclamacao():
 
     caminhos = []
 
-    # Envia as imagens ao Storage antes de registrar a ocorrência.
     try:
         for conteudo in imagens_prontas:
             caminho = f"{usuario['id']}/{uuid.uuid4().hex}.jpg"
@@ -675,8 +1084,6 @@ def receber_reclamacao():
             500
         )
 
-    # A RPC é executada com o token do cidadão.
-    # Assim, auth.uid() identifica o usuário correto no PostgreSQL.
     parametros_rpc = {
         **parametros,
         "p_imagens": caminhos
@@ -735,7 +1142,7 @@ def receber_reclamacao():
 
 
 # ==================================================
-# 8. CONSULTA DE OCORRÊNCIAS PÚBLICAS
+# 9. CONSULTA DE OCORRÊNCIAS PÚBLICAS
 # ==================================================
 
 def url_publica_da_imagem(caminho):
@@ -785,17 +1192,24 @@ def listar_reclamacoes():
 
 
 # ==================================================
-# 9. INICIALIZAÇÃO
+# 10. INICIALIZAÇÃO
 # ==================================================
 
 if __name__ == "__main__":
-    verificar_e_gerar_relatorio_mensal()
+    print("[INFO] Verificando relatório mensal pendente...")
+    verificar_relatorio_pendente()
+
+    agendador_relatorios = criar_agendador_relatorios()
 
     print("[INFO] Iniciando Vozeirão da Cidade...")
 
-    app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=False,
-        use_reloader=False
-    )
+    try:
+        app.run(
+            host="127.0.0.1",
+            port=5000,
+            debug=False,
+            use_reloader=False
+        )
+    finally:
+        if agendador_relatorios.running:
+            agendador_relatorios.shutdown(wait=False)

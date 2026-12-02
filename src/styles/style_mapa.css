@@ -77,3 +77,58 @@
   object-fit: cover;
   border-radius: 6px;
 }
+
+/* ==========================================
+   RELATÓRIOS MENSAIS — ÁREA DO ADMINISTRADOR
+   ========================================== */
+
+.nav-relatorios {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.btn-relatorio {
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.btn-relatorio:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.link-relatorio {
+    white-space: nowrap;
+}
+
+.link-relatorio[hidden] {
+    display: none;
+}
+
+.status-relatorio {
+    flex-basis: 100%;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.status-relatorio[data-tipo="sucesso"] {
+    color: #16794b;
+}
+
+.status-relatorio[data-tipo="erro"] {
+    color: #b42318;
+}
+
+.status-relatorio[data-tipo="aguardando"] {
+    opacity: 0.8;
+}
+
+@media (max-width: 640px) {
+    .nav-relatorios {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
