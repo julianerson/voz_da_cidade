@@ -1,58 +1,41 @@
 # Banco de dados — Vozeirão da Cidade
 
-Estrutura inicial preparada para Supabase (PostgreSQL), alinhada ao prototipo atual de mapa + formulario e a proposta de registrar ocorrencias geolocalizadas.
+Banco PostgreSQL hospedado no Supabase.
 
-## O que existe no modelo
+## Arquivos e ordem de execução
 
-| Tabela/objeto | Uso |
-|---|---|
-| `categorias_ocorrencia` | Lista de tipos de ocorrencia. |
-| `ocorrencias` | Descricao, coordenadas GPS, urgencia, status e caminho opcional de evidencia. |
-| `contatos_ocorrencia` | Nome e e-mail privados do autor do relato. |
-| `ocorrencias_mapa` | View publica com os campos seguros que o Leaflet precisa. |
-| `registrar_ocorrencia()` | Funcao que cadastra ocorrencia + contato em uma unica transacao. |
-
-## Relacionamentos
-
-```mermaid
-erDiagram
-    CATEGORIAS_OCORRENCIA ||--o{ OCORRENCIAS : classifica
-    OCORRENCIAS ||--|| CONTATOS_OCORRENCIA : possui
-    OCORRENCIAS ||--o{ APOIOS : podera_receber
-```
-
-`APOIOS` aparece apenas como possibilidade futura no diagrama. A tabela ainda nao foi criada porque o prototipo nao possui login, cadastro de voluntarios nem fluxo de atendimento.
-
-## Ordem de execucao
-
-No painel do Supabase, abra **SQL Editor** e execute os arquivos nesta ordem:
+Execute no SQL Editor do Supabase, nesta ordem:
 
 1. `schema.sql`
 2. `policies.sql`
 3. `functions.sql`
 4. `seed.sql`
 
-Os arquivos sao SQL puro para o banco Supabase. Nao execute o conteudo de `INTEGRACAO_FLASK.md` como SQL; ele explica a adaptacao da API Python.
+`DECISOES_DO_MODELO.md` registra as regras adotadas. `INTEGRACAO_FLASK.md` explica o contrato necessário entre o banco e o backend.
 
-## Regras importantes
+## Objetos criados
 
-- Novos registros entram como `pendente`.
-- O mapa consulta somente `publicada`, `em_atendimento` e `resolvida`.
-- Nome e e-mail ficam em `contatos_ocorrencia`, sem leitura para visitantes.
-- Visitantes nao recebem permissao direta de inserir, editar ou apagar linhas. O cadastro passa pela funcao `registrar_ocorrencia()`.
-- A view `ocorrencias_mapa` e a unica fonte de dados do mapa.
-- Nao use a chave `service_role`/secret no frontend ou no Git.
+- `categorias_ocorrencia`: categorias disponíveis.
+- `perfis`: nome e papel do usuário autenticado; CPF não é exigido.
+- `ocorrencias`: relato, localização, urgência, status e protocolo.
+- `contatos_ocorrencia`: nome e e-mail privados do autor.
+- `imagens_ocorrencia`: caminhos das imagens associadas.
+- `ocorrencias_mapa`: view pública sem dados pessoais.
+- `registrar_ocorrencia(...)`: RPC que exige usuário autenticado e e-mail confirmado.
 
-## O que ainda nao esta implementado
+## Regras principais
 
-- Login e perfis de usuarios.
-- Painel de moderacao.
-- Upload real de fotos para o Supabase Storage.
-- Cadastro de voluntarios e registro de atendimentos/apoios.
-- Busca por raio ou proximidade com PostGIS.
+- O Supabase Auth gerencia senha, login e confirmação de e-mail.
+- O trigger cria o perfil após a criação da conta.
+- O banco verifica a confirmação do e-mail no momento do registro.
+- Ocorrências válidas nascem como `publicada`.
+- O protocolo é gerado automaticamente no banco.
+- O mapa não expõe nome, e-mail ou identificador do usuário.
+- Clientes não têm permissão de escrita direta nas tabelas.
+- A RPC recebe a identidade pelo JWT; não aceite `usuario_id` enviado pelo navegador.
 
-Esses recursos devem entrar em etapas proprias, quando existirem telas e regras funcionais para eles. O campo `imagem_path` ja deixa reservado o local para guardar o caminho de uma evidencia no Storage, mas o upload ainda precisa ser implementado.
+## Atenção antes de executar
 
-## Observacao sobre o codigo existente
+Este pacote foi preparado como instalação inicial para o schema `public` vazio. Não é um script de migração de um banco antigo com dados que devam ser preservados. Se houver objetos antigos com esses mesmos nomes, faça backup e confirme o estado do projeto antes de substituir.
 
-O backend `frasco.py` atualmente grava e le arquivos em `reclamacoes.txt`. A pasta `database/` nao troca esse comportamento automaticamente. Consulte `INTEGRACAO_FLASK.md` para ligar as rotas Flask ao Supabase.
+O SQL cria as tabelas, permissões, funções, triggers, view e bucket. Ele não modifica `frasco.py`, `app_auth.js`, `app_sessao.js` ou o formulário HTML. A integração do backend é uma etapa separada e obrigatória para o fluxo funcionar de ponta a ponta.

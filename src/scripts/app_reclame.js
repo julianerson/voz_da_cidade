@@ -6,9 +6,8 @@ const MAX_IMAGENS = 3;
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIPOS_ACEITOS = ["image/jpeg", "image/png", "image/webp"];
 
-// Imagens escolhidas (o <input type="file"> é "zerado" a cada escolha,
-// então guardamos a lista aqui para poder remover uma por uma).
 let imagensSelecionadas = [];
+let enviando = false;
 
 
 // ==========================================
@@ -16,8 +15,6 @@ let imagensSelecionadas = [];
 // ==========================================
 
 async function enviarDados(formData) {
-  // IMPORTANTE: com FormData NÃO se define Content-Type.
-  // O navegador coloca "multipart/form-data; boundary=..." sozinho.
   const resposta = await fetch("/api/reclamacao", {
     method: "POST",
     body: formData
@@ -28,7 +25,17 @@ async function enviarDados(formData) {
   if (resposta.status === 401) {
     const voltar = encodeURIComponent("/reclame_aqui.html");
     window.location.href = `/login.html?next=${voltar}`;
-    throw new Error("Sua sessão expirou. Entre novamente.");
+
+    throw new Error(
+      "Sua sessão expirou. Entre novamente para continuar."
+    );
+  }
+
+  if (resposta.status === 403) {
+    throw new Error(
+      resultado.mensagem ||
+      "Seu e-mail precisa estar confirmado para registrar ocorrências."
+    );
   }
 
   if (!resposta.ok) {
@@ -65,10 +72,15 @@ function mostrarMensagem(mensagem, tipo = "erro") {
 
 function desenharPrevias() {
   const area = document.getElementById("previasImagens");
+
   if (!area) return;
 
-  // Libera as URLs temporárias antigas (evita vazamento de memória).
-  area.querySelectorAll("img").forEach((img) => URL.revokeObjectURL(img.src));
+  area.querySelectorAll("img").forEach((img) => {
+    if (img.src.startsWith("blob:")) {
+      URL.revokeObjectURL(img.src);
+    }
+  });
+
   area.replaceChildren();
 
   imagensSelecionadas.forEach((arquivo, indice) => {
@@ -83,6 +95,7 @@ function desenharPrevias() {
     remover.type = "button";
     remover.className = "previa-remover";
     remover.textContent = "Remover";
+
     remover.addEventListener("click", () => {
       imagensSelecionadas.splice(indice, 1);
       desenharPrevias();
@@ -93,41 +106,72 @@ function desenharPrevias() {
   });
 }
 
+
 function aoEscolherImagens(evento) {
   const entrada = evento.currentTarget;
 
   for (const arquivo of Array.from(entrada.files)) {
     if (imagensSelecionadas.length >= MAX_IMAGENS) {
-      mostrarMensagem(`Você pode enviar no máximo ${MAX_IMAGENS} imagens.`, "erro");
+      mostrarMensagem(
+        `Você pode enviar no máximo ${MAX_IMAGENS} imagens.`,
+        "erro"
+      );
       break;
     }
 
     if (!TIPOS_ACEITOS.includes(arquivo.type)) {
-      mostrarMensagem(`"${arquivo.name}" não é JPG, PNG ou WebP.`, "erro");
+      mostrarMensagem(
+        `"${arquivo.name}" não é JPG, PNG ou WebP.`,
+        "erro"
+      );
       continue;
     }
 
     if (arquivo.size > MAX_BYTES) {
-      mostrarMensagem(`"${arquivo.name}" passa de 5 MB.`, "erro");
+      mostrarMensagem(
+        `"${arquivo.name}" passa de 5 MB.`,
+        "erro"
+      );
       continue;
     }
 
     imagensSelecionadas.push(arquivo);
   }
 
-  entrada.value = "";   // permite escolher o mesmo arquivo de novo
+  entrada.value = "";
   desenharPrevias();
 }
 
 
 // ==========================================
-// 4. PROCESSAMENTO DO FORMULÁRIO
+// 4. LIMPEZA DO FORMULÁRIO
+// ==========================================
+
+function limparFormulario(formulario) {
+  formulario.reset();
+
+  imagensSelecionadas = [];
+  desenharPrevias();
+
+  const entradaImagens = document.getElementById("imagens");
+
+  if (entradaImagens) {
+    entradaImagens.value = "";
+  }
+}
+
+
+// ==========================================
+// 5. PROCESSAMENTO DO FORMULÁRIO
 // ==========================================
 
 async function receberDados(evento) {
   evento.preventDefault();
 
+  if (enviando) return;
+
   const formulario = evento.currentTarget;
+
   const botaoEnviar = formulario.querySelector(
     'button[type="submit"]'
   );
@@ -143,11 +187,14 @@ async function receberDados(evento) {
       );
     }
 
+    const textoDescricao = descricao.value.trim();
     const categoriaId = Number(categoria.value);
     const nivelUrgencia = Number(urgencia.value);
 
-    if (descricao.value.trim().length < 10) {
-      throw new Error("A descrição deve ter pelo menos 10 caracteres.");
+    if (textoDescricao.length < 10 || textoDescricao.length > 5000) {
+      throw new Error(
+        "A descrição deve ter entre 10 e 5000 caracteres."
+      );
     }
 
     if (!Number.isInteger(categoriaId) || categoriaId < 1) {
@@ -159,52 +206,93 @@ async function receberDados(evento) {
       nivelUrgencia < 1 ||
       nivelUrgencia > 5
     ) {
-      throw new Error("Selecione um nível de urgência entre 1 e 5.");
+      throw new Error(
+        "Selecione um nível de urgência entre 1 e 5."
+      );
     }
+
+    enviando = true;
 
     if (botaoEnviar) {
       botaoEnviar.disabled = true;
       botaoEnviar.textContent = "Obtendo localização...";
     }
 
-    mostrarMensagem("Obtendo sua localização...", "aviso");
+    mostrarMensagem(
+      "Obtendo sua localização...",
+      "aviso"
+    );
 
     const localizacao = await obterLocalizacao();
+
+    if (!localizacao) {
+      throw new Error(
+        "Não foi possível obter sua localização."
+      );
+    }
 
     if (botaoEnviar) {
       botaoEnviar.textContent = "Enviando ocorrência...";
     }
 
-    // Monta o corpo multipart: textos + arquivos.
+    mostrarMensagem(
+      "Enviando sua ocorrência. Aguarde...",
+      "aviso"
+    );
+
     const dados = new FormData();
-    dados.append("descricao", descricao.value.trim());
+
+    dados.append("descricao", textoDescricao);
     dados.append("latitude", localizacao.latitude);
     dados.append("longitude", localizacao.longitude);
-    dados.append("precisao_metros", localizacao.precisao);
+    dados.append("precisao_metros", localizacao.precisao ?? "");
     dados.append("categoria_id", categoriaId);
     dados.append("nivel_urgencia", nivelUrgencia);
 
-    imagensSelecionadas.forEach((arquivo) => dados.append("imagens", arquivo));
+    imagensSelecionadas.forEach((arquivo) => {
+      dados.append("imagens", arquivo);
+    });
 
     const resultado = await enviarDados(dados);
 
+    const protocolo = resultado?.dados?.protocolo;
+
+    if (!protocolo) {
+      throw new Error(
+        "A ocorrência foi enviada, mas o servidor não retornou o protocolo. Consulte o mapa antes de tentar enviar novamente."
+      );
+    }
+
     console.log("Ocorrência registrada:", resultado);
 
+    limparFormulario(formulario);
+
     mostrarMensagem(
-      "Ocorrência registrada com sucesso! Ela aparecerá no mapa depois de analisada. Redirecionando...",
+      `Ocorrência publicada com sucesso! Seu protocolo é ${protocolo}. Ela já está disponível no mapa. Redirecionando...`,
       "sucesso"
     );
 
-    // Dá tempo de ler a mensagem antes de voltar ao mapa.
-    setTimeout(() => { window.location.href = "/"; }, 1800);
+    if (botaoEnviar) {
+      botaoEnviar.textContent = "Ocorrência publicada!";
+    }
+
+    setTimeout(() => {
+      window.location.href = "/";
+    }, 4000);
 
   } catch (erro) {
-    console.error("Erro ao registrar ocorrência:", erro);
+    console.error(
+      "Erro ao registrar ocorrência:",
+      erro
+    );
 
     mostrarMensagem(
       erro.message || "Não foi possível registrar sua ocorrência.",
       "erro"
     );
+
+  } finally {
+    enviando = false;
 
     if (botaoEnviar) {
       botaoEnviar.disabled = false;
@@ -215,7 +303,7 @@ async function receberDados(evento) {
 
 
 // ==========================================
-// 5. INICIALIZAÇÃO
+// 6. INICIALIZAÇÃO
 // ==========================================
 
 const formulario = document.getElementById("meuFormulario");
@@ -224,25 +312,47 @@ if (formulario) {
   formulario.addEventListener("submit", receberDados);
 
   const entradaImagens = document.getElementById("imagens");
+
   if (entradaImagens) {
-    entradaImagens.addEventListener("change", aoEscolherImagens);
+    entradaImagens.addEventListener(
+      "change",
+      aoEscolherImagens
+    );
   }
 
-  // Só quem está logado e verificado pode preencher.
-  sessaoPronta.then((usuario) => {
-    const campos = document.getElementById("camposFormulario");
-    const aviso = document.getElementById("avisoLogin");
+  sessaoPronta
+    .then((usuario) => {
+      const campos = document.getElementById("camposFormulario");
+      const aviso = document.getElementById("avisoLogin");
 
-    if (usuario && usuario.verificado) return;
+      if (usuario && usuario.verificado) {
+        return;
+      }
 
-    if (campos) campos.disabled = true;
+      if (campos) {
+        campos.disabled = true;
+      }
 
-    if (aviso) {
-      aviso.hidden = false;
+      if (aviso) {
+        aviso.hidden = false;
 
-      const voltar = encodeURIComponent("/reclame_aqui.html");
-      document.getElementById("linkEntrar").href = `/login.html?next=${voltar}`;
-      document.getElementById("linkCadastrar").href = `/cadastro.html?next=${voltar}`;
-    }
-  });
+        const voltar = encodeURIComponent(
+          "/reclame_aqui.html"
+        );
+
+        const linkEntrar = document.getElementById("linkEntrar");
+        const linkCadastrar = document.getElementById("linkCadastrar");
+
+        if (linkEntrar) {
+          linkEntrar.href = `/login.html?next=${voltar}`;
+        }
+
+        if (linkCadastrar) {
+          linkCadastrar.href = `/cadastro.html?next=${voltar}`;
+        }
+      }
+    })
+    .catch((erro) => {
+      console.error("Erro ao verificar sessão:", erro);
+    });
 }

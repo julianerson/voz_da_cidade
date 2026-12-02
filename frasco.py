@@ -1,12 +1,14 @@
 import math
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from docx import Document
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request, session
+from flask_session import Session
 from supabase import create_client
 
 from src.backend.imagens_service import (
@@ -22,7 +24,6 @@ from src.backend.imagens_service import (
 # ==================================================
 
 BASE_DIR = Path(__file__).resolve().parent
-
 ARQUIVO_ENV = BASE_DIR / ".env"
 
 if not ARQUIVO_ENV.exists():
@@ -34,52 +35,59 @@ load_dotenv(ARQUIVO_ENV, override=True)
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY")
-SUPABASE_SECRET = os.getenv("SUPABASE_SECRET_KEY")   # NOVO: só no servidor!
-SECRET_KEY = os.getenv("FLASK_SECRET_KEY")           # NOVO: assina o cookie de sessão
+SUPABASE_SECRET = os.getenv("SUPABASE_SECRET_KEY")
+SECRET_KEY = os.getenv("FLASK_SECRET_KEY")
 
-EM_PRODUCAO = os.getenv("APP_ENV", "desenvolvimento") == "producao"
+EMAIL_REDIRECT_URL = os.getenv("SUPABASE_EMAIL_REDIRECT_URL")
+
+EM_PRODUCAO = os.getenv(
+    "APP_ENV", "desenvolvimento"
+).lower() == "producao"
+
 BUCKET_IMAGENS = "ocorrencias-imagens"
+
+PASTA_SESSOES = BASE_DIR / "storage" / "flask_sessions"
+PASTA_SESSOES.mkdir(parents=True, exist_ok=True)
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError(
-        "Configuração do Supabase ausente. "
         "Confira SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY no .env."
     )
 
 if not SUPABASE_KEY.startswith("sb_publishable_"):
     raise RuntimeError(
-        "A chave configurada não parece ser uma chave Publishable."
+        "SUPABASE_PUBLISHABLE_KEY deve começar com sb_publishable_."
     )
 
 if not SUPABASE_SECRET or not SUPABASE_SECRET.startswith("sb_secret_"):
     raise RuntimeError(
-        "Defina SUPABASE_SECRET_KEY (chave sb_secret_...) no .env. "
-        "Ela é usada só no servidor para criar contas e enviar imagens."
+        "Defina SUPABASE_SECRET_KEY com sua chave secreta do servidor."
     )
 
 if not SECRET_KEY or len(SECRET_KEY) < 32:
     raise RuntimeError(
-        "Defina FLASK_SECRET_KEY no .env com pelo menos 32 caracteres aleatórios."
+        "FLASK_SECRET_KEY deve ter pelo menos 32 caracteres aleatórios."
     )
 
 
 def cliente_anonimo():
-    """Cliente NOVO a cada uso: login/sessão de um usuário não pode vazar para outro."""
+    """Cria um cliente independente para operações sem sessão de usuário."""
     return create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
 def cliente_do_usuario(token):
-    """Cliente que fala com o banco COMO o usuário logado (auth.uid() passa a valer)."""
+    """Cria um cliente que executa operações com a identidade do usuário."""
     cliente = create_client(SUPABASE_URL, SUPABASE_KEY)
     cliente.postgrest.auth(token)
     return cliente
 
 
-# Leituras públicas (o mapa) continuam com a chave publicável, como antes.
+# Cliente público para consultas permitidas pelas políticas RLS.
 supabase = cliente_anonimo()
 
-# Chave secreta: ignora RLS. Só é usada em 3 lugares: criar conta, gravar perfil, enviar imagem.
+# Cliente administrativo: usar somente para operações privilegiadas no servidor.
 supabase_admin = create_client(SUPABASE_URL, SUPABASE_SECRET)
+
 
 app = Flask(
     __name__,
@@ -90,37 +98,61 @@ app = Flask(
 
 app.config.update(
     SECRET_KEY=SECRET_KEY,
-    SESSION_COOKIE_HTTPONLY=True,        # JavaScript não consegue ler o cookie
-    SESSION_COOKIE_SAMESITE="Lax",       # cookie não vai em POST vindo de outro site (anti-CSRF)
-    SESSION_COOKIE_SECURE=EM_PRODUCAO,   # em produção, só por HTTPS
+
+    # Sessões armazenadas no servidor, não dentro do cookie do navegador.
+    SESSION_TYPE="filesystem",
+    SESSION_FILE_DIR=str(PASTA_SESSOES),
+    SESSION_PERMANENT=True,
+    SESSION_USE_SIGNER=True,
+    SESSION_ID_LENGTH=32,
+
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=EM_PRODUCAO,
     PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+
     MAX_CONTENT_LENGTH=MAX_IMAGENS * MAX_BYTES + 512 * 1024,
 )
+
+Session(app)
+
+
+# ==================================================
+# 2. TRATAMENTO DE ERROS
+# ==================================================
+
+def erro_json(mensagem, codigo):
+    return jsonify({
+        "status": "erro",
+        "mensagem": mensagem
+    }), codigo
 
 
 @app.errorhandler(413)
 def corpo_grande_demais(_erro):
-    return jsonify({
-        "status": "erro",
-        "mensagem": "O envio é grande demais. Use até 3 imagens de 5 MB cada."
-    }), 413
+    return erro_json(
+        "O envio é grande demais. Use até 3 imagens de 5 MB cada.",
+        413
+    )
 
 
 # ==================================================
-# 2. RELATÓRIO MENSAL
+# 3. RELATÓRIO MENSAL
 # ==================================================
 
 def verificar_e_gerar_relatorio_mensal():
     hoje = datetime.now()
 
+    # Mantém a programação atual: execução no dia 30.
     if hoje.day != 30:
         return
 
     pasta_relatorios = BASE_DIR / "storage" / "relatorios"
     pasta_relatorios.mkdir(parents=True, exist_ok=True)
+
     nome_arquivo = (
-        pasta_relatorios /
-        f"relatorio_reclamacoes_{hoje.strftime('%m_%Y')}.docx"
+        pasta_relatorios
+        / f"relatorio_ocorrencias_{hoje.strftime('%m_%Y')}.docx"
     )
 
     if nome_arquivo.exists():
@@ -130,9 +162,9 @@ def verificar_e_gerar_relatorio_mensal():
         resposta = (
             supabase.table("ocorrencias_mapa")
             .select(
-                "id, descricao, latitude, longitude, "
-                "precisao_metros, nivel_urgencia, "
-                "status, created_at, categoria"
+                "id, protocolo, descricao, latitude, longitude, "
+                "precisao_metros, nivel_urgencia, status, "
+                "created_at, categoria"
             )
             .order("created_at", desc=True)
             .execute()
@@ -140,81 +172,80 @@ def verificar_e_gerar_relatorio_mensal():
 
         ocorrencias = resposta.data or []
 
-        doc = Document()
+        documento = Document()
 
-        doc.add_heading(
+        documento.add_heading(
             f"Relatório de Ocorrências - {hoje.strftime('%m/%Y')}",
             level=1
         )
 
-        doc.add_paragraph(
-            f"Relatório gerado em "
-            f"{hoje.strftime('%d/%m/%Y às %H:%M:%S')}."
+        documento.add_paragraph(
+            f"Gerado em {hoje.strftime('%d/%m/%Y às %H:%M:%S')}."
         )
 
-        doc.add_paragraph(
-            "Este relatório contém somente ocorrências disponíveis "
+        documento.add_paragraph(
+            "Este relatório contém somente informações disponíveis "
             "na visualização pública do sistema."
         )
 
-        doc.add_paragraph(
+        documento.add_paragraph(
             f"Total de ocorrências públicas: {len(ocorrencias)}"
         )
 
-        if ocorrencias:
-            for item in ocorrencias:
+        for item in ocorrencias:
+            documento.add_heading(
+                f"Protocolo: {item.get('protocolo') or 'Não informado'}",
+                level=2
+            )
 
-                doc.add_heading(
-                    f"Ocorrência {item.get('id', '')}",
-                    level=2
-                )
+            documento.add_paragraph(
+                f"Categoria: {item.get('categoria') or 'Não informada'}"
+            )
 
-                doc.add_paragraph(
-                    f"Categoria: {item.get('categoria') or 'Não informada'}"
-                )
+            documento.add_paragraph(
+                f"Descrição: {item.get('descricao') or 'Não informada'}"
+            )
 
-                doc.add_paragraph(
-                    f"Descrição: {item.get('descricao') or 'Não informada'}"
-                )
+            documento.add_paragraph(
+                f"Urgência: {item.get('nivel_urgencia') or 'Não informada'}"
+            )
 
-                doc.add_paragraph(
-                    f"Urgência: {item.get('nivel_urgencia') or 'Não informada'}"
-                )
+            documento.add_paragraph(
+                f"Status: {item.get('status') or 'Não informado'}"
+            )
 
-                doc.add_paragraph(
-                    f"Status: {item.get('status') or 'Não informado'}"
-                )
+            documento.add_paragraph(
+                f"Localização: {item.get('latitude')}, "
+                f"{item.get('longitude')}"
+            )
 
-                doc.add_paragraph(
-                    f"Localização: {item.get('latitude')}, "
-                    f"{item.get('longitude')}"
-                )
+            documento.add_paragraph(
+                f"Precisão GPS: "
+                f"{item.get('precisao_metros') or 'Não informada'}"
+            )
 
-                doc.add_paragraph(
-                    f"Precisão GPS: "
-                    f"{item.get('precisao_metros') or 'Não informada'}"
-                )
+            documento.add_paragraph(
+                f"Data: {item.get('created_at') or 'Não informada'}"
+            )
 
-                doc.add_paragraph(
-                    f"Data: {item.get('created_at') or 'Não informada'}"
-                )
-
-        else:
-            doc.add_paragraph(
+        if not ocorrencias:
+            documento.add_paragraph(
                 "Nenhuma ocorrência pública encontrada."
             )
 
-        doc.save(nome_arquivo)
+        documento.save(nome_arquivo)
 
         print(f"[INFO] Relatório gerado: {nome_arquivo}")
 
     except Exception as erro:
-        print(f"[ERRO] Relatório mensal: {repr(erro)}")
-
+        print(
+            f"[ERRO RELATÓRIO MENSAL] "
+            f"{type(erro).__name__}: {erro}"
+        )
 
 
 # ==================================================
-# 3. PÁGINAS
+# 4. PÁGINAS
 # ==================================================
 
 @app.route("/")
@@ -238,48 +269,80 @@ def pagina_login():
 
 
 # ==================================================
-# 4. AUTENTICAÇÃO (cadastro, login, logout, quem sou eu)
+# 5. AUTENTICAÇÃO
 # ==================================================
 
-def erro_json(mensagem, codigo):
-    return jsonify({"status": "erro", "mensagem": mensagem}), codigo
+def email_confirmado(usuario):
+    """Verifica a confirmação real do e-mail no Supabase Auth."""
+    if not usuario:
+        return False
+
+    confirmado_em = (
+        getattr(usuario, "email_confirmed_at", None)
+        or getattr(usuario, "confirmed_at", None)
+    )
+
+    return bool(confirmado_em)
 
 
 def usuario_atual():
     """
-    Lê o token da sessão, confere com o Supabase e, se tiver expirado (1 h),
-    renova com o refresh token. Devolve dict com id/email/token ou None.
+    Valida o token da sessão.
+    Se estiver expirado, tenta renová-lo usando o refresh token.
+    Retorna os dados do usuário somente se o e-mail estiver confirmado.
     """
     token = session.get("access_token")
 
     if not token:
         return None
 
+    cliente = cliente_anonimo()
+
     try:
-        resposta = cliente_anonimo().auth.get_user(token)
-        if resposta and resposta.user:
+        resposta = cliente.auth.get_user(token)
+        usuario = resposta.user
+
+        if usuario and email_confirmado(usuario):
             return {
-                "id": resposta.user.id,
-                "email": resposta.user.email,
-                "token": token
+                "id": usuario.id,
+                "email": usuario.email,
+                "token": token,
             }
+
+        session.clear()
+        return None
+
     except Exception:
         pass
 
-    refresh = session.get("refresh_token")
+    refresh_token = session.get("refresh_token")
 
-    if refresh:
+    if refresh_token:
         try:
-            resposta = cliente_anonimo().auth.refresh_session(refresh)
-            session["access_token"] = resposta.session.access_token
-            session["refresh_token"] = resposta.session.refresh_token
-            return {
-                "id": resposta.user.id,
-                "email": resposta.user.email,
-                "token": resposta.session.access_token
-            }
-        except Exception:
-            pass
+            resposta = cliente.auth.refresh_session(refresh_token)
+
+            nova_sessao = resposta.session
+            usuario = resposta.user
+
+            if (
+                nova_sessao
+                and usuario
+                and email_confirmado(usuario)
+            ):
+                session["access_token"] = nova_sessao.access_token
+                session["refresh_token"] = nova_sessao.refresh_token
+
+                return {
+                    "id": usuario.id,
+                    "email": usuario.email,
+                    "token": nova_sessao.access_token,
+                }
+
+        except Exception as erro:
+            print(
+                f"[AVISO] Não foi possível renovar a sessão: "
+                f"{type(erro).__name__}"
+            )
 
     session.clear()
     return None
@@ -287,7 +350,7 @@ def usuario_atual():
 
 @app.route("/api/cadastro", methods=["POST"])
 def cadastrar_usuario():
-    """Cria conta de cidadão sem exigir CPF e solicita confirmação por e-mail."""
+    """Cria uma conta sem CPF e solicita confirmação por e-mail."""
     dados = request.get_json(silent=True)
 
     if not isinstance(dados, dict):
@@ -298,37 +361,70 @@ def cadastrar_usuario():
     senha = str(dados.get("senha") or "")
 
     if not nome or len(nome) > 120:
-        return erro_json("Informe seu nome completo (até 120 caracteres).", 400)
+        return erro_json(
+            "Informe seu nome completo (até 120 caracteres).",
+            400
+        )
 
-    if len(email) < 5 or len(email) > 254 or "@" not in email:
+    if (
+        len(email) < 5
+        or len(email) > 254
+        or "@" not in email
+        or " " in email
+    ):
         return erro_json("Informe um e-mail válido.", 400)
 
     if len(senha) < 8 or len(senha) > 72:
-        return erro_json("A senha deve ter entre 8 e 72 caracteres.", 400)
+        return erro_json(
+            "A senha deve ter entre 8 e 72 caracteres.",
+            400
+        )
+
+    opcoes = {
+        "data": {
+            "nome": nome
+        }
+    }
+
+    if EMAIL_REDIRECT_URL:
+        opcoes["email_redirect_to"] = EMAIL_REDIRECT_URL
 
     try:
         resposta = cliente_anonimo().auth.sign_up({
             "email": email,
             "password": senha,
-            "options": {"data": {"nome": nome}}
+            "options": opcoes
         })
+
+        if not resposta.user:
+            return erro_json(
+                "Não foi possível criar a conta. Tente novamente.",
+                400
+            )
+
+        return jsonify({
+            "status": "sucesso",
+            "mensagem": (
+                "Cadastro iniciado. Confira seu e-mail e confirme "
+                "sua conta antes de entrar."
+            ),
+            "usuario_criado": True
+        }), 201
+
     except Exception as erro:
-        print(f"[ERRO SUPABASE - CADASTRO] {type(erro).__name__}")
-        return erro_json(
-            "Não foi possível iniciar o cadastro. Verifique o e-mail e tente novamente.",
-            400
+        print(
+            f"[ERRO CADASTRO] {type(erro).__name__}: {erro}"
         )
 
-    return jsonify({
-        "status": "sucesso",
-        "mensagem": "Cadastro iniciado. Confira seu e-mail para confirmar a conta.",
-        "usuario_criado": resposta.user is not None
-    }), 201
+        return erro_json(
+            "Não foi possível iniciar o cadastro. "
+            "Verifique os dados e tente novamente.",
+            400
+        )
 
 
 @app.route("/api/login", methods=["POST"])
 def entrar():
-
     dados = request.get_json(silent=True)
 
     if not isinstance(dados, dict):
@@ -345,27 +441,62 @@ def entrar():
             "email": email,
             "password": senha
         })
-    except Exception:
-        # Mensagem única: não revela se o e-mail existe.
-        return erro_json("E-mail ou senha incorretos.", 401)
 
-    session.clear()
-    session.permanent = True
-    session["access_token"] = resposta.session.access_token
-    session["refresh_token"] = resposta.session.refresh_token
+        usuario = resposta.user
+        sessao_supabase = resposta.session
 
-    return jsonify({"status": "sucesso", "mensagem": "Login realizado."}), 200
+        if not usuario or not email_confirmado(usuario):
+            return erro_json(
+                "Confirme seu e-mail antes de entrar. "
+                "Confira a caixa de entrada e o spam.",
+                403
+            )
+
+        if not sessao_supabase:
+            return erro_json(
+                "Não foi possível iniciar sua sessão. Tente novamente.",
+                401
+            )
+
+        session.clear()
+        session.permanent = True
+        session["access_token"] = sessao_supabase.access_token
+        session["refresh_token"] = sessao_supabase.refresh_token
+
+        return jsonify({
+            "status": "sucesso",
+            "mensagem": "Login realizado."
+        }), 200
+
+    except Exception as erro:
+        detalhe = str(erro).lower()
+
+        if "email_not_confirmed" in detalhe:
+            return erro_json(
+                "Confirme seu e-mail antes de entrar.",
+                403
+            )
+
+        print(f"[AVISO LOGIN] {type(erro).__name__}")
+
+        return erro_json(
+            "E-mail ou senha incorretos.",
+            401
+        )
 
 
 @app.route("/api/logout", methods=["POST"])
 def sair():
     session.clear()
-    return jsonify({"status": "sucesso"}), 200
+
+    return jsonify({
+        "status": "sucesso",
+        "mensagem": "Sessão encerrada."
+    }), 200
 
 
 @app.route("/api/me", methods=["GET"])
 def quem_sou_eu():
-
     usuario = usuario_atual()
 
     if not usuario:
@@ -382,39 +513,46 @@ def quem_sou_eu():
             .limit(1)
             .execute()
         )
+
         if perfil.data:
-            nome = perfil.data[0]["nome"]
+            nome = perfil.data[0].get("nome")
+
     except Exception as erro:
-        print(f"[ERRO SUPABASE - PERFIL] {type(erro).__name__}")
+        print(
+            f"[ERRO CONSULTA PERFIL] {type(erro).__name__}: {erro}"
+        )
 
     return jsonify({
         "status": "sucesso",
         "nome": nome,
         "email": usuario["email"],
-        "verificado": nome is not None
+        "verificado": True
     }), 200
 
 
 # ==================================================
-# 5. CADASTRAR OCORRÊNCIA (agora: logado + imagens)
+# 6. VALIDAÇÃO DOS DADOS DA OCORRÊNCIA
 # ==================================================
 
 def ler_dados_da_ocorrencia(form):
-    """Mesmas validações de antes, agora lendo um formulário multipart."""
-
-    descricao = str(form.get("descricao") or form.get("reclamacao") or "").strip()
+    descricao = str(
+        form.get("descricao") or form.get("reclamacao") or ""
+    ).strip()
 
     if len(descricao) < 10 or len(descricao) > 5000:
-        raise ValueError("A descrição deve ter entre 10 e 5000 caracteres.")
+        raise ValueError(
+            "A descrição deve ter entre 10 e 5000 caracteres."
+        )
 
     try:
         latitude = float(form.get("latitude"))
         longitude = float(form.get("longitude"))
 
         precisao_original = form.get("precisao_metros")
+
         precisao = (
             float(precisao_original)
-            if precisao_original not in (None, "", "null", "undefined")
+            if precisao_original not in ("", None, "null", "undefined")
             else None
         )
 
@@ -422,7 +560,9 @@ def ler_dados_da_ocorrencia(form):
         nivel_urgencia = int(form.get("nivel_urgencia"))
 
     except (ValueError, TypeError, OverflowError):
-        raise ValueError("Os dados numéricos da ocorrência são inválidos.")
+        raise ValueError(
+            "Os dados numéricos da ocorrência são inválidos."
+        )
 
     if not math.isfinite(latitude) or not -90 <= latitude <= 90:
         raise ValueError("Latitude inválida.")
@@ -430,8 +570,9 @@ def ler_dados_da_ocorrencia(form):
     if not math.isfinite(longitude) or not -180 <= longitude <= 180:
         raise ValueError("Longitude inválida.")
 
-    if precisao is not None and (not math.isfinite(precisao) or not 0 <= precisao <= 100000):
-        raise ValueError("Precisão inválida.")
+    if precisao is not None:
+        if not math.isfinite(precisao) or not 0 <= precisao <= 100000:
+            raise ValueError("Precisão inválida.")
 
     if not 1 <= categoria_id <= 32767:
         raise ValueError("Categoria inválida.")
@@ -445,50 +586,68 @@ def ler_dados_da_ocorrencia(form):
         "p_longitude": longitude,
         "p_precisao_metros": precisao,
         "p_categoria_id": categoria_id,
-        "p_nivel_urgencia": nivel_urgencia
+        "p_nivel_urgencia": nivel_urgencia,
     }
 
 
 def apagar_imagens_enviadas(caminhos):
+    """Remove imagens enviadas caso o registro da ocorrência falhe."""
     if not caminhos:
         return
+
     try:
         supabase_admin.storage.from_(BUCKET_IMAGENS).remove(caminhos)
-    except Exception:
-        print("[ERRO] Não foi possível limpar imagens órfãs do Storage.")
 
+    except Exception as erro:
+        print(
+            f"[ERRO LIMPEZA STORAGE] {type(erro).__name__}: {erro}"
+        )
+
+
+# ==================================================
+# 7. REGISTRO DE OCORRÊNCIA
+# ==================================================
 
 @app.route("/api/reclamacao", methods=["POST"])
 def receber_reclamacao():
-
     usuario = usuario_atual()
 
     if not usuario:
-        return erro_json("Entre na sua conta para registrar uma ocorrência.", 401)
+        return erro_json(
+            "Entre em uma conta com e-mail confirmado para registrar uma ocorrência.",
+            401
+        )
 
-    # ----- campos de texto/números -----
     try:
         parametros = ler_dados_da_ocorrencia(request.form)
+
     except ValueError as erro:
         return erro_json(str(erro), 400)
 
-    # ----- imagens (opcionais) -----
     arquivos = [
-        f for f in request.files.getlist("imagens")
-        if f and f.filename
+        arquivo
+        for arquivo in request.files.getlist("imagens")
+        if arquivo and arquivo.filename
     ]
 
     if len(arquivos) > MAX_IMAGENS:
-        return erro_json(f"Envie no máximo {MAX_IMAGENS} imagens.", 400)
+        return erro_json(
+            f"Envie no máximo {MAX_IMAGENS} imagens.",
+            400
+        )
 
     try:
-        imagens_prontas = [processar_imagem(f) for f in arquivos]
+        imagens_prontas = [
+            processar_imagem(arquivo)
+            for arquivo in arquivos
+        ]
+
     except ImagemInvalida as erro:
         return erro_json(str(erro), 400)
 
-    # ----- sobe as imagens ANTES, para ter os caminhos -----
     caminhos = []
 
+    # Envia as imagens ao Storage antes de registrar a ocorrência.
     try:
         for conteudo in imagens_prontas:
             caminho = f"{usuario['id']}/{uuid.uuid4().hex}.jpg"
@@ -496,60 +655,108 @@ def receber_reclamacao():
             supabase_admin.storage.from_(BUCKET_IMAGENS).upload(
                 caminho,
                 conteudo,
-                {"content-type": "image/jpeg", "cache-control": "31536000"}
+                {
+                    "content-type": "image/jpeg",
+                    "cache-control": "31536000"
+                }
             )
+
             caminhos.append(caminho)
 
     except Exception as erro:
-        print(f"[ERRO SUPABASE - UPLOAD] {type(erro).__name__}")
-        apagar_imagens_enviadas(caminhos)
-        return erro_json("Não foi possível enviar as imagens. Tente novamente.", 500)
+        print(
+            f"[ERRO UPLOAD IMAGEM] {type(erro).__name__}: {erro}"
+        )
 
-    # ----- grava a ocorrência COMO o usuário (a função SQL usa auth.uid()) -----
+        apagar_imagens_enviadas(caminhos)
+
+        return erro_json(
+            "Não foi possível enviar as imagens. Tente novamente.",
+            500
+        )
+
+    # A RPC é executada com o token do cidadão.
+    # Assim, auth.uid() identifica o usuário correto no PostgreSQL.
+    parametros_rpc = {
+        **parametros,
+        "p_imagens": caminhos
+    }
+
     try:
-        resposta = cliente_do_usuario(usuario["token"]).rpc(
-            "registrar_ocorrencia_v2",
-            {**parametros, "p_imagens": caminhos}
-        ).execute()
+        resposta = (
+            cliente_do_usuario(usuario["token"])
+            .rpc("registrar_ocorrencia", parametros_rpc)
+            .execute()
+        )
+
+        dados = resposta.data or []
+
+        if isinstance(dados, list):
+            dados = dados[0] if dados else None
+
+        if not dados or not dados.get("protocolo"):
+            raise RuntimeError(
+                "A função não retornou o protocolo da ocorrência."
+            )
 
         return jsonify({
             "status": "sucesso",
-            "mensagem": "Ocorrência registrada com sucesso!",
-            "dados": resposta.data
+            "mensagem": "Ocorrência registrada e publicada no mapa.",
+            "dados": {
+                "id": dados.get("id"),
+                "protocolo": dados.get("protocolo"),
+                "status": "publicada"
+            }
         }), 201
 
     except Exception as erro:
-        print(f"[ERRO SUPABASE - CADASTRO] {type(erro).__name__}")
+        print(
+            f"[ERRO REGISTRO OCORRÊNCIA] "
+            f"{type(erro).__name__}: {erro}"
+        )
+
         apagar_imagens_enviadas(caminhos)
 
-        mensagem_banco = str(getattr(erro, "message", "") or "")
+        mensagem_banco = str(
+            getattr(erro, "message", "") or erro
+        )
 
-        if mensagem_banco.startswith("[usr]"):
-            return erro_json(mensagem_banco[5:].strip(), 400)
+        if "[usr]" in mensagem_banco:
+            mensagem_usuario = (
+                mensagem_banco.split("[usr]", 1)[1].strip()
+            )
+
+            return erro_json(mensagem_usuario, 400)
 
         return erro_json(
-            "Não foi possível registrar a ocorrência no banco de dados.", 500
+            "Não foi possível registrar a ocorrência no banco de dados.",
+            500
         )
 
 
 # ==================================================
-# 6. CONSULTAR OCORRÊNCIAS PÚBLICAS
+# 8. CONSULTA DE OCORRÊNCIAS PÚBLICAS
 # ==================================================
 
 def url_publica_da_imagem(caminho):
-    return f"{SUPABASE_URL}/storage/v1/object/public/{BUCKET_IMAGENS}/{caminho}"
+    caminho_seguro = quote(str(caminho), safe="/")
+
+    return (
+        f"{SUPABASE_URL.rstrip('/')}"
+        f"/storage/v1/object/public/{BUCKET_IMAGENS}/"
+        f"{caminho_seguro}"
+    )
 
 
 @app.route("/api/reclamacoes", methods=["GET"])
 def listar_reclamacoes():
-
     try:
         resposta = (
             supabase.table("ocorrencias_mapa")
             .select(
-                "id, descricao, latitude, longitude, "
-                "precisao_metros, nivel_urgencia, "
-                "status, created_at, categoria, imagens"
+                "id, protocolo, descricao, latitude, longitude, "
+                "precisao_metros, nivel_urgencia, status, "
+                "created_at, categoria, imagens"
             )
             .order("created_at", desc=True)
             .execute()
@@ -559,13 +766,13 @@ def listar_reclamacoes():
 
         for item in ocorrencias:
             item["imagens"] = [
-                url_publica_da_imagem(c) for c in (item.get("imagens") or [])
+                url_publica_da_imagem(caminho)
+                for caminho in (item.get("imagens") or [])
             ]
 
         return jsonify(ocorrencias), 200
 
     except Exception as erro:
-
         print("\n========== ERRO SUPABASE - CONSULTA ==========")
         print(f"Tipo: {type(erro).__name__}")
         print(f"Detalhes: {repr(erro)}")
@@ -578,11 +785,10 @@ def listar_reclamacoes():
 
 
 # ==================================================
-# 7. INICIALIZAÇÃO
+# 9. INICIALIZAÇÃO
 # ==================================================
 
 if __name__ == "__main__":
-
     verificar_e_gerar_relatorio_mensal()
 
     print("[INFO] Iniciando Vozeirão da Cidade...")

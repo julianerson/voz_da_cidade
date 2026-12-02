@@ -1,5 +1,5 @@
--- Categorias iniciais sugeridas para a proposta de resposta a ocorrencias.
--- Os nomes podem ser ajustados conforme a definicao final do projeto.
+-- Categorias iniciais do Vozeirao da Cidade.
+-- Pode ser executado novamente sem duplicar categorias.
 
 insert into public.categorias_ocorrencia (slug, nome, descricao)
 values

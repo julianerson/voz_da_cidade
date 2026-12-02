@@ -1,110 +1,83 @@
-# Integracao com o Flask existente
+# Integração com Flask — Vozeirão da Cidade
 
-O projeto ja possui `frasco.py` com duas rotas:
+Este documento descreve o contrato do banco novo. O `frasco.py` precisa encaminhar o token de acesso do usuário à RPC; não basta usar somente a chave secreta do projeto.
 
-- `POST /api/reclamacao`: recebe o formulario.
-- `GET /api/reclamacoes`: devolve os pontos usados pelo Leaflet.
+## Variáveis de ambiente
 
-A ideia e manter essas rotas para nao refazer o frontend de uma vez. O Flask deixa de ler/escrever `reclamacoes.txt` e passa a consultar o Supabase.
+O servidor deve possuir:
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY` (somente no servidor)
+- `FLASK_SECRET_KEY`
 
-## 1. Variaveis de ambiente
+Nunca coloque `SUPABASE_SECRET_KEY` em JavaScript, HTML público ou Git.
 
-No ambiente do servidor Flask, configure:
+## Cadastro e confirmação de e-mail
 
-```env
-SUPABASE_URL=https://SEU-PROJETO.supabase.co
-SUPABASE_ANON_KEY=SUA_CHAVE_PUBLICAVEL
-```
-
-Use a chave publicavel/anonima para as operacoes comuns, que precisam respeitar as politicas RLS. Nunca coloque uma chave `service_role` ou secret key no JavaScript do navegador, no Git ou em arquivos publicos.
-
-## 2. Instalar dependencias
-
-```bash
-pip install supabase python-dotenv
-```
-
-## 3. Criar o cliente no Flask
-
-Exemplo de inicializacao (adapte ao inicio de `frasco.py`):
+O cadastro deve usar Supabase Auth (`sign_up`) e enviar o nome como metadado:
 
 ```python
-import os
-from dotenv import load_dotenv
-from supabase import create_client
-
-load_dotenv()
-
-supabase = create_client(
-    os.environ["SUPABASE_URL"],
-    os.environ["SUPABASE_ANON_KEY"]
-)
+supabase.auth.sign_up({
+    "email": email,
+    "password": senha,
+    "options": {"data": {"nome": nome}}
+})
 ```
 
-## 4. Adaptar o POST `/api/reclamacao`
+O Supabase deve estar configurado para exigir confirmação de e-mail. O trigger SQL cria automaticamente a linha em `public.perfis`. A conta só poderá registrar ocorrências depois que `auth.users.email_confirmed_at` estiver preenchido.
 
-O formulario atual envia `nome`, `email`, `reclamacao`, `latitude` e `longitude`. A funcao SQL espera estes dados com nomes de parametros `p_...`:
+A URL de redirecionamento da confirmação deve estar configurada em Authentication > URL Configuration no painel Supabase.
 
-```python
-@app.route('/api/reclamacao', methods=['POST'])
-def receber_reclamacao():
-    dados = request.get_json(silent=True) or {}
+## Login e sessão
 
-    resultado = supabase.rpc("registrar_ocorrencia", {
-        "p_nome": dados.get("nome"),
-        "p_email": dados.get("email"),
-        "p_descricao": dados.get("reclamacao"),
-        "p_latitude": dados.get("latitude"),
-        "p_longitude": dados.get("longitude"),
-        "p_precisao_metros": dados.get("precisao_metros"),
-        "p_categoria_id": dados.get("categoria_id"),
-        "p_nivel_urgencia": dados.get("nivel_urgencia")
-    }).execute()
+Depois do login, o frontend deve manter a sessão retornada pelo Supabase de forma segura e enviar o `access_token` ao Flask em cada operação autenticada. O Flask deve validar o token e executar a RPC usando um cliente Supabase autenticado com esse token (chave publicável + JWT do usuário).
 
-    return jsonify({
-        "status": "sucesso",
-        "mensagem": "Ocorrencia recebida para analise.",
-        "id": resultado.data
-    }), 201
+Não confie em `usuario_id`, nome ou e-mail enviados livremente pelo navegador. A função SQL obtém a identidade de `auth.uid()` a partir do JWT.
+
+## Registrar ocorrência
+
+A RPC é `registrar_ocorrencia` e recebe:
+
+```json
+{
+  "p_descricao": "Descrição com pelo menos 10 caracteres",
+  "p_latitude": -19.9,
+  "p_longitude": -43.9,
+  "p_precisao_metros": 12.5,
+  "p_categoria_id": 1,
+  "p_nivel_urgencia": 2,
+  "p_imagens": []
+}
 ```
 
-Em producao, trate erros do Supabase e devolva mensagens adequadas sem expor detalhes internos do banco.
+`p_categoria_id`, `p_nivel_urgencia`, `p_precisao_metros` e `p_imagens` podem ser nulos/vazios conforme o caso. A RPC retorna uma linha com `id` e `protocolo`.
 
-## 5. Adaptar o GET `/api/reclamacoes`
+A função:
+- rejeita usuários sem sessão;
+- rejeita e-mails ainda não confirmados;
+- valida descrição e coordenadas;
+- grava contato privado;
+- publica a ocorrência automaticamente;
+- gera o protocolo no banco.
 
-A rota do mapa passa a consultar a view publica:
+## Mapa público
 
-```python
-@app.route('/api/reclamacoes', methods=['GET'])
-def listar_reclamacoes():
-    resultado = (
-        supabase.table("ocorrencias_mapa")
-        .select("id, descricao, latitude, longitude, categoria, nivel_urgencia, status, created_at")
-        .order("created_at", desc=True)
-        .execute()
-    )
-    return jsonify(resultado.data)
-```
+A rota `GET /api/reclamacoes` deve consultar `ocorrencias_mapa`, selecionando:
 
-A view nao retorna nome nem e-mail. Atualize o popup do Leaflet para exibir categoria, descricao, urgencia e status, sem mostrar dados de contato.
+`id, protocolo, descricao, latitude, longitude, precisao_metros, nivel_urgencia, status, created_at, categoria, imagens`
 
-## 6. Ajustes necessarios no frontend atual
+A view não contém nome nem e-mail. No popup do Leaflet, use `textContent` para inserir conteúdo enviado por usuários; não concatene a descrição diretamente em HTML.
 
-- `app_reclame.js` procura `document.getElementById("imagem")`, mas `reclame_aqui.html` nao possui um campo com esse ID. Hoje, `imagem.value` pode gerar erro. Remova essa leitura enquanto nao existir upload real.
-- O formulario atual nao possui campos de categoria ou urgencia. Os parametros correspondentes da funcao aceitam `null` ate que esses campos sejam adicionados.
-- `obterLocalizacao()` ja recebe `precisao`; envie `localizacao.precisao` como `precisao_metros` caso queira guardar a precisao do GPS.
-- `app.js` usa `ponto.nome`, `ponto.email` e `ponto.reclamacao`. A view nova retorna `categoria` e `descricao`. Altere os nomes usados no popup.
-- Nao injete descricao de usuario diretamente como HTML do popup. Use elementos DOM e `textContent` para evitar interpretacao de HTML enviado por visitantes.
-- Novas ocorrencias ficam com status `pendente`; por isso, nao aparecem no mapa antes de serem aprovadas.
+## Imagens
 
-## 7. Aprovar uma ocorrencia para aparecer no mapa
+O bucket `ocorrencias-imagens` é público para leitura. O upload deve ser feito no Flask usando a chave secreta, nunca no navegador com essa chave. A RPC recebe os caminhos já enviados e exige que comecem com o UUID do usuário seguido de `/`.
 
-No SQL Editor do Supabase, depois de revisar o relato:
+## Importante sobre o código atual
 
-```sql
-update public.ocorrencias
-set status = 'publicada'
-where id = 'UUID_DA_OCORRENCIA';
-```
+Este pacote substitui a estrutura SQL, mas não altera automaticamente as rotas Flask nem os scripts do navegador. Antes de testar cadastro e envio, ajuste `frasco.py` para:
+1. implementar cadastro/login com Supabase Auth;
+2. validar e encaminhar o access token do usuário à RPC;
+3. consultar a view `ocorrencias_mapa`;
+4. devolver o protocolo na resposta do envio.
 
-A aprovacao deve ser feita por uma pessoa autorizada. Nao crie uma permissao publica para alterar status.
+O endpoint antigo que chama `registrar_ocorrencia` sem JWT do usuário não atende ao novo requisito e deve ser substituído.
