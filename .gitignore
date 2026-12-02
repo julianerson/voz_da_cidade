@@ -47,3 +47,5 @@ coverage/
 htmlcov/
 *.orig
 *.rej
+.env
+dados.js
